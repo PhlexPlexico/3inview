@@ -33,4 +33,4 @@ app.get("/*", (c) => {
 
 const port = Number(process.env.PORT ?? 3000);
 Bun.serve({ port, hostname: "127.0.0.1", idleTimeout: 0, fetch: app.fetch });
-console.log(`3inview on http://127.0.0.1:${port}/?ip=<3ds ip>`);
+console.log(`Visit http://127.0.0.1:${port}/ in your browser to launch 3inview!`);

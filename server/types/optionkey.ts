@@ -1,0 +1,1 @@
+export type OptionKey = "connecting" | "connected" | "waiting";

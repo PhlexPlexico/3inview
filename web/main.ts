@@ -1,4 +1,5 @@
 import type { Frame } from "../server/types/frame";
+import { setupOptionsMenu } from "./options";
 
 // URL options: ?ip=<3ds ip>  &scale=1  &bg=00ff00  &screen=00ff00  &shell=222  &debug=0
 const queryParams = new URLSearchParams(location.search);
@@ -7,23 +8,30 @@ const scale = Number(queryParams.get("scale") ?? "1") || 1;
 // Colours may be given with or without '#' (a raw '#' in a URL starts the fragment and is never sent).
 const colour = (v: string | null): string | undefined =>
   v ? (/^[0-9a-f]{3,8}$/i.test(v) ? `#${v}` : v) : undefined;
+const isDebug: string | null = queryParams.get("debug");
+let bg: string | undefined;
+let screenColour: string | undefined;
+let shellColour: string | undefined;
 
-const bg = colour(queryParams.get("bg"));
-if (bg)
-  document.body.style.background = bg;
+function applyColourOptions() {
+  bg = colour(queryParams.get("bg"));
+  document.body.style.background = bg ?? "";
 
-// ?screen=00ff00 paints the touch screen (handy as a chroma key); ?shell=222 recolours the console body.
-const screenColour = colour(queryParams.get("screen"));
-if (screenColour)
-  document.documentElement.style.setProperty("--screen", screenColour);
+  // ?screen=00ff00 paints the touch screen (handy as a chroma key);
+  // ?shell=222 recolours the console body.
+  screenColour = colour(queryParams.get("screen"));
+  if (screenColour)
+    document.documentElement.style.setProperty("--screen", screenColour);
+  else
+    document.documentElement.style.removeProperty("--screen");
 
-const shellColour = colour(queryParams.get("shell"));
-if (shellColour)
-  document.documentElement.style.setProperty("--shell", shellColour);
+  shellColour = colour(queryParams.get("shell"));
+  if (shellColour)
+    document.documentElement.style.setProperty("--shell", shellColour);
+  else
+    document.documentElement.style.removeProperty("--shell");
+}
 
-const hudElement = document.getElementById("hud")!;
-if (queryParams.get("debug") === "0")
-  hudElement.classList.add("hidden");
 const conn = document.getElementById("conn")!;
 const info = document.getElementById("info")!;
 const stage = document.getElementById("stage")!;
@@ -63,7 +71,7 @@ const pressed = (buttons: number, bit: number) => ((buttons >>> bit) & 1) === 1;
 
 function moveNub(svgEl: SVGGElement, x: number, y: number, travel: number) {
   let newX = x / PAD_MAX;
-  let newY = -y / PAD_MAX; // y increases downward so we need to flip
+  let newY = -y / PAD_MAX;
   const len = Math.hypot(newX, newY);
   if (len > 1) { newX /= len; newY /= len; }
   svgEl.setAttribute("transform", `translate(${(newX * travel).toFixed(1)} ${(newY * travel).toFixed(1)})`);
@@ -72,22 +80,29 @@ function moveNub(svgEl: SVGGElement, x: number, y: number, travel: number) {
 function draw() {
   requestAnimationFrame(draw);
   const curFrame = latestFrameWindow;
+
   if (!curFrame || !bitEls.length) return;
-  for (const { el, bits } of bitEls) el.classList.toggle("pressed", bits.some((b) => pressed(curFrame.buttons, b)));
+
+  for (const { el, bits } of bitEls) 
+    el.classList.toggle("pressed", bits.some((b) => pressed(curFrame.buttons, b)));
+
   moveNub(cpadNub, curFrame.cp[0], curFrame.cp[1], CPAD_TRAVEL);
   moveNub(cstickNub, curFrame.cs[0], curFrame.cs[1], CSTICK_TRAVEL);
-  const touching = curFrame.tp[0] !== 0 || curFrame.tp[1] !== 0;
-  touchDot.setAttribute("visibility", touching ? "visible" : "hidden");
-  if (touching) {
+
+  const isTouching = curFrame.tp[0] !== 0 || curFrame.tp[1] !== 0;
+  touchDot.setAttribute("visibility", isTouching ? "visible" : "hidden");
+  if (isTouching) {
     touchDot.setAttribute("cx", String(TOUCH_BOX.x + curFrame.tp[0]));
     touchDot.setAttribute("cy", String(TOUCH_BOX.y + curFrame.tp[1]));
   }
-  info.textContent =
-    `\nseq ${curFrame.seq}  ${fps} fps  dropped ${dropped}` +
-    `\ncp ${curFrame.cp}  cs ${curFrame.cs}  tp ${curFrame.tp}` +
-    `\nIR   ${IR[curFrame.ir] ?? curFrame.ir} (0x${curFrame.irError.toString(16)})` +
-    `\nCS   ${CS[curFrame.csStatus] ?? curFrame.csStatus} (0x${curFrame.csError.toString(16)})` +
-    `\nWIFI ${WIFI[curFrame.wifi] ?? curFrame.wifi} (${curFrame.wifiRecoveries})`;
+
+  if (isDebug !== null && isDebug === "1")
+    info.textContent =
+      `\nseq ${curFrame.seq}  ${fps} fps  dropped ${dropped}` +
+      `\ncp ${curFrame.cp}  cs ${curFrame.cs}  tp ${curFrame.tp}` +
+      `\nIR   ${IR[curFrame.ir] ?? curFrame.ir} (0x${curFrame.irError.toString(16)})` +
+      `\nCS   ${CS[curFrame.csStatus] ?? curFrame.csStatus} (0x${curFrame.csError.toString(16)})` +
+      `\nWIFI ${WIFI[curFrame.wifi] ?? curFrame.wifi} (${curFrame.wifiRecoveries})`;
 }
 
 function connect() {
@@ -98,6 +113,7 @@ function connect() {
       : ev.state === "connecting" ? `3DS ${ip3DS}: connecting...` : `3DS ${ip3DS}: waiting for the 3DS`;
     if (ev.state !== "connected") info.textContent = "";
   });
+
   eventSrc3Ds.addEventListener("frame", (e) => {
     const curFrame: Frame = JSON.parse((e as MessageEvent).data).frame;
     if (lastSeq >= 0) dropped += (curFrame.seq - lastSeq - 1 + 256) % 256;
@@ -105,7 +121,10 @@ function connect() {
     latestFrameWindow = curFrame;
     frames++;
   });
-  eventSrc3Ds.onerror = () => { conn.textContent = "lost the overlay server, retrying..."; };
+
+  eventSrc3Ds.onerror = () => {
+    conn.textContent = "lost the overlay server, retrying...";
+  };
 }
 
 // --- IP box: shown when the URL has no ?ip= ---------------------------------------------------
@@ -142,6 +161,9 @@ ipBox.addEventListener("submit", (e) => {
   connect();
 });
 
+// Colour pickers for the ?bg/?screen/?shell URL options; changes hot-apply, no reload.
+applyColourOptions();
+setupOptionsMenu(queryParams, applyColourOptions);
 setInterval(() => { fps = frames; frames = 0; }, 1000);
 await loadSkin();
 requestAnimationFrame(draw);
